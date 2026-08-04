@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Carta Psicrométrica — Mediciones</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #f5f7fa;
+      color: #222;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      background: #0f2a43;
+      color: #fff;
+      padding: 12px 24px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header h1 { font-size: 1.25rem; font-weight: 600; }
+    header .sub { font-size: 0.85rem; color: #9fc3e8; }
+    main { flex: 1; display: flex; min-height: 0; }
+
+    .sidebar {
+      width: 300px;
+      min-width: 300px;
+      background: #fff;
+      border-right: 1px solid #dde3ea;
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .sidebar h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: #5b6675; }
+
+    .controls { display: flex; flex-direction: column; gap: 8px; }
+    .btn-upload {
+      background: #0f6ecd; color: #fff; text-align: center;
+      padding: 10px 12px; border-radius: 6px; cursor: pointer;
+      font-weight: 600; font-size: 0.9rem; transition: background 0.15s;
+    }
+    .btn-upload:hover { background: #0b5cb0; }
+    #clearBtn {
+      background: #e5484d; color: #fff; border: none;
+      padding: 10px 12px; border-radius: 6px; cursor: pointer;
+      font-weight: 600; font-size: 0.9rem; transition: background 0.15s;
+    }
+    #clearBtn:hover { background: #c93a3f; }
+    #clearBtn:disabled { background: #d9b3b5; cursor: not-allowed; }
+
+    .file-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #eef1f5; }
+    .file-row .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+    .file-row .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
+    .file-row .fcount { color: #7a8699; font-size: 0.75rem; flex-shrink: 0; }
+    .file-row .fdel { background: none; border: none; color: #c00; cursor: pointer; font-size: 1.15rem; line-height: 1; padding: 0 2px; }
+    .file-row .fdel:hover { color: #900; }
+    .empty { color: #98a2b3; font-size: 0.85rem; font-style: italic; }
+
+    .legend ul { list-style: none; }
+    .legend li { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: #3d4656; padding: 3px 0; }
+    .swatch { width: 20px; height: 2px; flex-shrink: 0; display: inline-block; }
+    .swatch.dashed { background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 9px); }
+
+    .note {
+      font-size: 0.75rem; color: #8a94a6; line-height: 1.5;
+      background: #f7f9fc; border: 1px solid #e4e9f0; border-radius: 6px; padding: 8px;
+    }
+
+    .givoni-section { display: flex; flex-direction: column; gap: 8px; }
+    .givoni-toggle {
+      font-size: 0.85rem; color: #3d4656;
+      background: #eef7e8; border: 1px solid #c8e6b5; border-radius: 6px; padding: 8px;
+    }
+    .givoni-toggle label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .givoni-toggle input { width: 16px; height: 16px; cursor: pointer; }
+
+    .zonas-legend {
+      background: #fdf6ec; border: 1px solid #f0dfc0; border-radius: 6px; overflow: hidden;
+    }
+    .zonas-toggle-btn {
+      width: 100%; background: none; border: none; text-align: left;
+      font-size: 0.85rem; color: #3d4656; font-weight: 600;
+      padding: 8px 10px; cursor: pointer;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .zonas-toggle-btn:hover { background: rgba(0,0,0,0.04); }
+    .zonas-list { list-style: none; margin: 0 10px 8px; display: flex; flex-direction: column; gap: 3px; }
+    .zonas-list.hidden { display: none; }
+    .zonas-list li { display: flex; align-items: center; gap: 8px; font-size: 0.78rem; color: #3d4656; }
+    .zonas-list .zswatch { width: 18px; height: 12px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.2); flex-shrink: 0; }
+    .zonas-list .zname { flex: 1; }
+
+    .chart-section { flex: 1; position: relative; min-width: 0; }
+    .chart-wrapper { position: absolute; inset: 16px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Carta Psicrométrica — Mediciones</h1>
+    <span class="sub">Presión atmosférica fija: 1100 hPa · Unidades SI</span>
+  </header>
+
+  <main>
+    <aside class="sidebar">
+      <div class="controls">
+        <button class="btn-upload" id="uploadBtn">📂 Subir mediciones (.txt)</button>
+        <input type="file" id="fileInput" accept=".txt" multiple hidden>
+        <!--<button id="docsBtn" style="background:#2e7d32;color:#fff;border:none;padding:10px 12px;border-radius:6px;cursor:pointer;font-weight:600;font-size:0.9rem;">💾 Cargar mediciones de docs/</button>-->
+        <button id="resetZoomBtn" style="background:#6b7280;color:#fff;border:none;padding:10px 12px;border-radius:6px;cursor:pointer;font-weight:600;font-size:0.9rem;" disabled>⟲ Restablecer zoom</button>
+        <button id="clearBtn" disabled>🗑 Borrar todo</button>
+      </div>
+
+      <div class="givoni-section">
+        <div class="givoni-toggle">
+          <label>
+            <input type="checkbox" id="givoniToggle" checked>
+            Mostrar zonas bioclimáticas de Givoni
+          </label>
+        </div>
+        <div class="zonas-legend">
+          <button type="button" id="zonasLegendToggle" class="zonas-toggle-btn">▼ Leyenda de zonas</button>
+          <ul id="zonasList" class="zonas-list"></ul>
+        </div>
+      </div>
+
+      <div>
+        <h2>Mediciones cargadas</h2>
+        <div id="fileList"></div>
+      </div>
+
+      <div class="legend">
+        <h2>Referencias de la carta</h2>
+        <ul>
+          <li><span class="swatch" style="background:#141414"></span>Saturación (RH 100%)</li>
+          <li><span class="swatch dashed" style="color:#888888"></span>Líneas de RH (10–90%)</li>
+          <li><span class="swatch dashed" style="color:#2196F3"></span>Líneas de bulbo húmedo (°C)</li>
+          <li><span class="swatch dashed" style="color:#2e7d32"></span>Líneas de entalpía (kJ/kg)</li>
+          <li><span class="swatch" style="background:#999"></span>Puntos y trayectoria de cada medición</li>
+        </ul>
+      </div>
+
+      <p class="note">
+        <strong>Formato esperado:</strong> archivo .txt con columnas separadas por tabulación:
+        TBS, Tamb, TBH, HR%, Patm, WBGTi, WBGTe, Hora.<br><br>
+        La columna <strong>Patm se ignora</strong>: todos los puntos se calculan con una presión constante de 1100 hPa y se grafican en la misma carta.<br><br>
+        Se usa la humedad relativa (HR%) y TBS (bulbo seco) como temperatura de referencia para calcular la humedad absoluta (W).
+      </p>
+    </aside>
+
+    <section class="chart-section">
+      <div class="chart-wrapper">
+        <canvas id="chart"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <script src="psychrolib.js"></script>
+  <script src="chart.umd.min.js"></script>
+  <script src="chartjs-plugin-zoom.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
+</｜｜DSML｜｜>

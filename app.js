@@ -1,0 +1,709 @@
+(function () {
+  'use strict';
+
+  // Presión atmosférica fija: 1100 hPa = 110000 Pa (SI)
+  const P = 110000;
+
+  psychrolib.SetUnitSystem(psychrolib.SI);
+
+  const PALETTE = [
+    '#e6194b', '#3cb44b', '#ffd400', '#4363d8', '#f58231',
+    '#911eb4', '#42d4f4', '#f032e6', '#bcf60c', '#fabebe'
+  ];
+
+  // Rango original de la carta (el que se muestra cuando no hay archivos cargados).
+  // El zoom out nunca puede exceder estos límites, aunque los datos estén más acotados.
+  const ZOOM_X_MIN = 0;
+  const ZOOM_X_MAX = 50;
+  const ZOOM_Y_MIN = 0;
+  const ZOOM_Y_MAX = 0.03;
+
+  // ---------- Zonas bioclimáticas de Givoni ----------
+  // Cada zona se define con puntos {T, RH} (RH en %) según la figura 14.1 del
+  // documento docs/Givoni.pdf (adaptación a latitud 28ºN). La humedad absoluta
+  // (W en kg/kg) se calcula con psychrolib a la presión fija P.
+
+  // Un punto {T, RH} en la carta
+  function g(T, RH) {
+    return { x: T, y: psychrolib.GetHumRatioFromRelHum(T, RH / 100, P) };
+  }
+
+  // Genera una curva de RH constante entre T1 y T2 (paso 0.25 °C)
+  function rhCurve(T1, T2, RH) {
+    const pts = [];
+    const step = T2 >= T1 ? 0.25 : -0.25;
+    for (let T = T1; (step > 0 ? T <= T2 + 1e-6 : T >= T2 - 1e-6); T += step) {
+      pts.push(g(T, RH));
+    }
+    return pts;
+  }
+
+  // Genera una línea vertical a T constante desde RH1% hasta RH2%
+  function vLine(T, RH1, RH2) {
+    return [g(T, RH1), g(T, RH2)];
+  }
+
+  // Genera una línea recta en T-W entre dos puntos {x, y} (paso 0.25 °C)
+  function straightLine(p1, p2) {
+    const pts = [];
+    const steps = Math.max(1, Math.ceil(Math.abs(p2.x - p1.x) / 0.25));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      pts.push({ x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t });
+    }
+    return pts;
+  }
+
+  // Construye un polígono a partir de segmentos encadenados.
+  // Cada segmento puede ser un array de puntos {x, y} o un punto suelto {x, y}.
+  function polyFromSegments(segments) {
+    const out = [];
+    segments.forEach(seg => {
+      if (Array.isArray(seg)) {
+        if (seg.length === 1) {
+          out.push(seg[0]);
+        } else {
+          seg.forEach(p => out.push(p));
+        }
+      } else if (seg && typeof seg.x === 'number' && typeof seg.y === 'number') {
+        out.push(seg);
+      }
+    });
+    return out;
+  }
+
+  const ZONAS_GIVONI = [
+    {
+      id: 'calefaccionArtificial',
+      nombre: 'Calefacción artificial',
+      color: 'rgba(244,67,54,0.20)',
+      border: '#f44336',
+      puntos: polyFromSegments([
+        [{ x: 0, y: 0 }],
+        vLine(0, 0, 100),
+        rhCurve(0, 10.5, 100),
+        vLine(10.5, 100, 0),
+        [{ x: 10.5, y: 0 }],
+        [{ x: 0, y: 0 }]
+      ])
+    },
+    {
+      id: 'solarPasiva',
+      nombre: 'Calefacción solar pasiva',
+      color: 'rgba(255,152,0,0.20)',
+      border: '#ff9800',
+      puntos: polyFromSegments([
+        [{ x: 10.5, y: 0 }],
+        vLine(10.5, 0, 100),
+        rhCurve(10.5, 14, 100),
+        vLine(14, 100, 0),
+        [{ x: 14, y: 0 }],
+        [{ x: 10.5, y: 0 }]
+      ])
+    },
+    {
+      id: 'solarAltaInercia',
+      nombre: 'Calefacción solar — alta inercia térmica',
+      color: 'rgba(255,193,7,0.20)',
+      border: '#ffc107',
+      puntos: polyFromSegments([
+        [{ x: 14, y: 0 }],
+        vLine(14, 0, 100),
+        rhCurve(14, 20, 100),
+        vLine(20, 100, 80),
+        rhCurve(20, 18, 80),
+        vLine(18, 80, 31.24),
+        straightLine(g(18, 31.24), g(20, 27.57)),
+        vLine(20, 27.57, 0),
+        [{ x: 14, y: 0 }]
+      ])
+    },
+    {
+      id: 'ventilacion',
+      nombre: 'Ventilación',
+      color: 'rgba(33,150,243,0.18)',
+      border: '#2196f3',
+      puntos: polyFromSegments([
+        [g(20, 80)],
+        vLine(20, 80, 100),
+        rhCurve(20, 25.3, 100),
+        straightLine(g(25.3, 100), g(30, 75.84)),
+        straightLine(g(30, 75.84), g(32, 50)),
+        vLine(32, 50, 13.5),
+        straightLine(g(32, 13.5), g(29, 16)),
+        vLine(29, 16, 50),
+        straightLine(g(29, 50), g(27, 75.27)),
+        straightLine(g(27, 75.27), g(26, 80)),
+        rhCurve(26, 20, 80),
+        [g(20, 80)]
+      ])
+    },
+    {
+      id: 'confort',
+      nombre: 'Zona de confort',
+      color: 'rgba(76,175,80,0.22)',
+      border: '#4caf50',
+      puntos: polyFromSegments([
+        [g(18, 31.24)],
+        vLine(18, 31.24, 80),
+        rhCurve(18, 26, 80),
+        straightLine(g(26, 80), g(27, 75.27)),
+        straightLine(g(27, 75.27), g(29, 50)),
+        vLine(29, 50, 16),
+        straightLine(g(29, 16), g(18, 31.24)),
+        [g(18, 31.24)]
+      ])
+    },
+    {
+      id: 'humidificacion',
+      nombre: 'Humidificación',
+      color: 'rgba(0,188,212,0.20)',
+      border: '#00bcd4',
+      puntos: polyFromSegments([
+        [g(20, 0)],
+        vLine(20, 0, 27.57),
+        straightLine(g(20, 27.57), g(21, 25.92)),
+        straightLine(g(21, 25.92), g(30, 0)),
+        [g(20, 0)]
+      ])
+    },
+    {
+      id: 'enfriamientoAltaInercia',
+      nombre: 'Enfriamiento — alta inercia térmica',
+      color: 'rgba(244,67,54,0.15)',
+      border: '#e53935',
+      puntos: polyFromSegments([
+        [g(27, 75.27)],
+        straightLine(g(27, 75.27), g(33, 53)),
+        straightLine(g(33, 53), g(38, 9.72)),
+        straightLine(g(38, 9.72), g(29, 16)),
+        vLine(29, 16, 50),
+        straightLine(g(29, 50), g(27, 75.27)),
+        [g(27, 75.27)]
+      ])
+    },
+    {
+      id: 'evaporacion',
+      nombre: 'Enfriamiento evaporativo',
+      color: 'rgba(3,169,244,0.15)',
+      border: '#03a9f4',
+      puntos: polyFromSegments([
+        [g(27, 75.27)],
+        straightLine(g(27, 75.27), g(29, 67)),
+        straightLine(g(29, 67), g(44, 19.25)),
+        vLine(44, 19.25, 0),
+        straightLine(g(44, 0), g(30, 0)),
+        straightLine(g(30, 0), g(21, 25.92)),
+        straightLine(g(21, 25.92), g(38, 9.72)),
+        straightLine(g(38, 9.72), g(29, 16)),
+        vLine(29, 16, 50),
+        straightLine(g(29, 50), g(27, 75.27)),
+        [g(27, 75.27)]
+      ])
+    },
+    {
+      id: 'aireAcondicionado',
+      nombre: 'Aire acondicionado',
+      color: 'rgba(156,39,176,0.16)',
+      border: '#9c27b0',
+      puntos: polyFromSegments([
+        [g(25.3, 100)],
+        rhCurve(25.3, 31.6, 100),
+        straightLine(g(31.6, 100), g(50, 37.6)),
+        vLine(50, 37.6, 0),
+        straightLine(g(50, 0), g(44, 0)),
+        vLine(44, 0, 19.25),
+        straightLine(g(44, 19.25), g(33.7, 45.7)),
+        straightLine(g(33.7, 45.7), g(33, 52.8)),
+        straightLine(g(33, 52.8), g(31.3, 58.45)),
+        straightLine(g(31.3, 58.45), g(30, 75.84)),
+        straightLine(g(30, 75.84), g(25.3, 100)),
+        [g(25.3, 100)]
+      ])
+    }
+  ];
+
+  // Cierra todos los polígonos si su primer y último punto no coinciden
+  ZONAS_GIVONI.forEach(z => {
+    if (z.puntos.length > 0) {
+      const a = z.puntos[0];
+      const b = z.puntos[z.puntos.length - 1];
+      if (a.x !== b.x || a.y !== b.y) z.puntos.push({ x: a.x, y: a.y });
+    }
+  });
+
+  // ---------- Leyenda de zonas (visible/ocultable) ----------
+  const zonasLegendToggle = document.getElementById('zonasLegendToggle');
+  const zonasList = document.getElementById('zonasList');
+
+  ZONAS_GIVONI.forEach(z => {
+    const li = document.createElement('li');
+    const sw = document.createElement('span');
+    sw.className = 'zswatch';
+    sw.style.background = z.color;
+    sw.style.borderColor = z.border;
+    const nm = document.createElement('span');
+    nm.className = 'zname';
+    nm.textContent = z.nombre;
+    li.append(sw, nm);
+    zonasList.appendChild(li);
+  });
+
+  // Estado inicial: leyenda visible
+  let zonasLegendVisible = true;
+  zonasLegendToggle.addEventListener('click', () => {
+    zonasLegendVisible = !zonasLegendVisible;
+    zonasList.classList.toggle('hidden', !zonasLegendVisible);
+    zonasLegendToggle.textContent = (zonasLegendVisible ? '\u25bc' : '\u25b6') + ' Leyenda de zonas';
+  });
+
+  let mostrarGivoni = document.getElementById('givoniToggle').checked;
+
+  // ---------- Plugin de Chart.js para dibujar polígonos rellenos ----------
+  const givoniPolygonPlugin = {
+    id: 'givoniPolygons',
+    beforeDatasetsDraw(chart, args, opts) {
+      if (!mostrarGivoni) return;
+
+      const xScale = chart.scales.x;
+      const yScale = chart.scales.y;
+      if (!xScale || !yScale) return;
+
+      const ctx = chart.ctx;
+      ctx.save();
+
+      ZONAS_GIVONI.forEach(zona => {
+        ctx.beginPath();
+        let started = false;
+        zona.puntos.forEach(p => {
+          const px = xScale.getPixelForValue(p.x);
+          const py = yScale.getPixelForValue(p.y);
+          if (!started) {
+            ctx.moveTo(px, py);
+            started = true;
+          } else {
+            ctx.lineTo(px, py);
+          }
+        });
+
+        ctx.closePath();
+        ctx.fillStyle = zona.color;
+        ctx.fill();
+        ctx.strokeStyle = zona.border;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([]);
+        ctx.stroke();
+      });
+
+      ctx.restore();
+    }
+  };
+
+  // Registrar el plugin de polígonos
+  if (window.Chart) Chart.register(givoniPolygonPlugin);
+
+  let state = { files: [] };
+  let chart = null;
+  let colorIndex = 0;
+
+  // ---------- DOM ----------
+  const fileInput = document.getElementById('fileInput');
+  const uploadBtn = document.getElementById('uploadBtn');
+  const docsBtn = document.getElementById('docsBtn');
+  const resetZoomBtn = document.getElementById('resetZoomBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const givoniToggle = document.getElementById('givoniToggle');
+  const fileList = document.getElementById('fileList');
+  const ctx = document.getElementById('chart').getContext('2d');
+
+  givoniToggle.addEventListener('change', () => {
+    mostrarGivoni = givoniToggle.checked;
+    if (chart) chart.update();
+  });
+
+  uploadBtn.addEventListener('click', () => fileInput.click());
+
+  // Cargar todas las mediciones .txt de la carpeta docs/ del servidor
+ // docsBtn.addEventListener('click', loadFromDocs);
+
+  // Restablecer el zoom/paneo al rango original
+  resetZoomBtn.addEventListener('click', () => {
+    if (chart && typeof chart.resetZoom === 'function') {
+      chart.resetZoom();
+      resetZoomBtn.disabled = true;
+    }
+  });
+
+  async function loadFromDocs() {
+    try {
+      const resp = await fetch('/api/archivos');
+      if (!resp.ok) throw new Error('El servidor no responde. Ejecutá `node server.js` y abrí http://localhost:3000');
+      const { files } = await resp.json();
+      if (!files.length) { alert('No hay archivos .txt en docs/'); return; }
+
+      const nuevos = await Promise.all(files.map(async (nombre) => {
+        const r = await fetch('/api/archivo?nombre=' + encodeURIComponent(nombre));
+        if (!r.ok) return null;
+        const texto = await r.text();
+        try {
+          const rows = parseTxt(texto);
+          return { id: Date.now() + Math.random(), name: nombre, rows };
+        } catch (err) {
+          console.warn('No se pudo parsear:', nombre, err.message);
+          return null;
+        }
+      }));
+
+      const validos = nuevos.filter(Boolean);
+      if (!validos.length) { alert('Ningún archivo de docs/ se pudo parsear.'); return; }
+      state.files = state.files.concat(validos);
+      render();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+  clearBtn.addEventListener('click', () => {
+    if (!confirm('¿Borrar todas las mediciones y empezar de cero?')) return;
+    state.files = [];
+    render();
+  });
+
+  fileInput.addEventListener('change', () => {
+    const files = Array.from(fileInput.files);
+    fileInput.value = '';
+    files.forEach(readFile);
+  });
+
+  // Arrastrar y soltar archivos sobre la zona del gráfico
+  const dropZone = document.querySelector('.chart-section');
+  ['dragover', 'dragenter'].forEach(ev =>
+    dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.style.background = '#e6f2ff'; })
+  );
+  ['dragleave', 'drop'].forEach(ev =>
+    dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.style.background = ''; })
+  );
+  dropZone.addEventListener('drop', e => {
+    if (e.dataTransfer.files) Array.from(e.dataTransfer.files).forEach(readFile);
+  });
+
+  // ---------- Lectura y parseo ----------
+  function readFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const rows = parseTxt(reader.result);
+        state.files.push({ id: Date.now() + Math.random(), name: file.name, rows });
+        render();
+      } catch (err) {
+        alert('Error al leer "' + file.name + '":\n' + err.message);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function parseTxt(content) {
+    const lines = content.split(/\r?\n/).map(l => l.trim()).filter(l => l.length);
+    if (lines.length < 2) throw new Error('el archivo no contiene datos.');
+
+    // Los encabezados pueden estar separados por tabs o espacios múltiples
+    const headers = lines[0].split(/\s+/).map(h => h.trim().toLowerCase());
+    const idx = {
+      tbs: headers.findIndex(h => h.includes('tbs')),
+      hr: headers.findIndex(h => h.includes('hr%') || h.includes('hr')),
+      hora: headers.findIndex(h => h.includes('hora') || h.includes('time'))
+    };
+    if (idx.tbs < 0) throw new Error('columna TBS no encontrada.');
+    if (idx.hr < 0) throw new Error('columna HR% no encontrada.');
+
+    const rows = [];
+    for (let i = 1; i < lines.length; i++) {
+      const parts = lines[i].split(/\s+/).map(p => p.trim());
+      const tbs = parseFloat(parts[idx.tbs]);
+      const relHum = parseFloat(parts[idx.hr]) / 100;
+      const hora = idx.hora >= 0 ? parts[idx.hora] : '';
+      if (isNaN(tbs) || isNaN(relHum)) continue;
+      if (relHum < 0 || relHum > 1) continue;
+
+      // Se ignora la columna Patm: presión fija P para todos los puntos
+      const w = psychrolib.GetHumRatioFromRelHum(tbs, relHum, P);
+      const h = psychrolib.GetMoistAirEnthalpy(tbs, w) / 1000; // kJ/kg
+      rows.push({ tbs, relHum, hora, w, h });
+    }
+    if (!rows.length) throw new Error('no se pudieron parsear datos numéricos.');
+
+    rows.sort((a, b) => a.hora.localeCompare(b.hora));
+    return rows;
+  }
+
+  function nextColor() {
+    return PALETTE[colorIndex++ % PALETTE.length];
+  }
+
+  // ---------- Sidebar ----------
+  function renderSidebar() {
+    if (!state.files.length) {
+      fileList.innerHTML = '<div class="empty">Sin mediciones cargadas.</div>';
+      return;
+    }
+    fileList.innerHTML = '';
+    state.files.forEach(f => {
+      const row = document.createElement('div');
+      row.className = 'file-row';
+
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = f.color;
+
+      const name = document.createElement('span');
+      name.className = 'fname';
+      name.textContent = f.name;
+      name.title = f.name;
+
+      const count = document.createElement('span');
+      count.className = 'fcount';
+      count.textContent = f.rows.length + ' puntos';
+
+      const del = document.createElement('button');
+      del.className = 'fdel';
+      del.textContent = '\u00d7';
+      del.title = 'Quitar esta medición';
+      del.addEventListener('click', () => {
+        state.files = state.files.filter(x => x !== f);
+        render();
+      });
+
+      row.append(dot, name, count, del);
+      fileList.appendChild(row);
+    });
+  }
+
+  // ---------- Render principal ----------
+  function render() {
+    const hasData = state.files.some(f => f.rows.length > 0);
+
+    // Asignar colores estables a cada archivo
+    colorIndex = 0;
+    state.files.forEach(f => (f.color = nextColor()));
+
+    renderSidebar();
+    clearBtn.disabled = !hasData;
+
+    // Rango del gráfico
+    let xMin, xMax, yMax;
+    if (hasData) {
+      let tMin = Infinity, tMax = -Infinity, wMax = 0;
+      state.files.forEach(f => f.rows.forEach(r => {
+        tMin = Math.min(tMin, r.tbs);
+        tMax = Math.max(tMax, r.tbs);
+        wMax = Math.max(wMax, r.w);
+      }));
+      xMin = Math.floor(tMin - 3);
+      xMax = Math.ceil(tMax + 3);
+      yMax = Math.max(wMax * 1.25, psychrolib.GetSatHumRatio(xMax, P));
+      yMax = Math.ceil(yMax * 2000) / 2000;
+    } else {
+      xMin = 0; xMax = 50; yMax = 0.03;
+    }
+
+    const datasets = [];
+
+    // La carta de referencia se dibuja SIEMPRE en el rango completo
+    // (ZOOM_X_MIN..ZOOM_X_MAX), aunque la vista inicial se ajuste al
+    // rango de los datos cargados. Así, al hacer zoom out aparece la
+    // carta completa sin recortes.
+
+    // Curva de saturación (RH 100%)
+    const sat = linePoints(ZOOM_X_MIN, ZOOM_X_MAX, T => psychrolib.GetSatHumRatio(T, P), 0.25);
+    datasets.push({
+      label: 'Saturación (RH 100%)',
+      data: sat,
+      showLine: true,
+      pointRadius: 0,
+      borderColor: '#141414',
+      borderWidth: 2,
+      order: 10
+    });
+
+    // Líneas de humedad relativa 10-90%
+    [10, 20, 30, 40, 50, 60, 70, 80, 90].forEach(rh => {
+      const data = linePoints(ZOOM_X_MIN, ZOOM_X_MAX, T => psychrolib.GetHumRatioFromRelHum(T, rh / 100, P), 0.5);
+      datasets.push({
+        label: 'RH ' + rh + '%',
+        data,
+        showLine: true,
+        pointRadius: 0,
+        borderColor: '#9aa5b5',
+        borderDash: [4, 4],
+        borderWidth: 1,
+        order: 11
+      });
+    });
+
+    // Líneas de bulbo húmedo
+    for (let tw = Math.ceil(ZOOM_X_MIN / 2) * 2; tw <= ZOOM_X_MAX; tw += 2) {
+      const data = [];
+      for (let T = tw; T <= ZOOM_X_MAX + 0.001; T += 0.25) {
+        try {
+          data.push({ x: T, y: psychrolib.GetHumRatioFromTWetBulb(T, tw, P) });
+        } catch (e) { break; }
+      }
+      datasets.push({
+        label: 'WB ' + tw + '\u00b0C',
+        data,
+        showLine: true,
+        pointRadius: 0,
+        borderColor: 'rgba(33,150,243,0.55)',
+        borderDash: [3, 3],
+        borderWidth: 1,
+        order: 11
+      });
+    }
+
+    // Líneas de entalpía (kJ/kg)
+    for (let h = 0; h <= 130; h += 10) {
+      const data = [];
+      for (let T = -5; T <= ZOOM_X_MAX + 0.001; T += 0.25) {
+        const W = (h - 1.006 * T) / (2501 + 1.86 * T); // despeje de GetMoistAirEnthalpy / 1000
+        if (W <= 0) continue;
+        if (W > psychrolib.GetSatHumRatio(T, P)) break;
+        if (T < ZOOM_X_MIN) continue;
+        data.push({ x: T, y: W });
+      }
+      if (data.length > 1) {
+        datasets.push({
+          label: 'h ' + h + ' kJ/kg',
+          data,
+          showLine: true,
+          pointRadius: 0,
+          borderColor: 'rgba(46,125,50,0.5)',
+          borderDash: [2, 3],
+          borderWidth: 1,
+          order: 11
+        });
+      }
+    }
+
+    // Mediciones (superpuestas, una serie por archivo)
+    state.files.forEach(f => {
+      datasets.push({
+        label: f.name,
+        data: f.rows.map(r => ({ x: r.tbs, y: r.w })),
+        showLine: false,
+        spanGaps: true,
+        borderColor: f.color,
+        backgroundColor: f.color,
+        borderWidth: 1.5,
+        pointRadius: 2.5,
+        pointHoverRadius: 5,
+        order: 0,
+        _file: f
+      });
+    });
+
+    buildChart(datasets, xMin, xMax, yMax);
+  }
+
+  function linePoints(t0, t1, fn, step) {
+    const pts = [];
+    for (let T = t0; T <= t1 + 0.001; T += step) {
+      try {
+        pts.push({ x: T, y: fn(T) });
+      } catch (e) {
+        break;
+      }
+    }
+    return pts;
+  }
+
+  // ---------- Chart.js ----------
+  function buildChart(datasets, xMin, xMax, yMax) {
+    const config = {
+      type: 'scatter',
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'nearest', intersect: true },
+        plugins: {
+          legend: { display: false },
+          zoom: {
+            wheel: { enabled: true, speed: 0.1 },
+            pan: {
+              enabled: true,
+              mode: 'xy',
+              modifierKey: 'shift'
+            },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              drag: {
+                enabled: true,
+                backgroundColor: 'rgba(0,0,0,0.15)',
+                threshold: 12
+              },
+              mode: 'xy',
+              onZoom: () => { resetZoomBtn.disabled = false; },
+              onPan: () => { resetZoomBtn.disabled = false; }
+            },
+            limits: {
+              x: {
+                min: ZOOM_X_MIN,
+                max: ZOOM_X_MAX,
+                minRange: 2
+              },
+              y: {
+                min: ZOOM_Y_MIN,
+                max: ZOOM_Y_MAX,
+                minRange: 0.001
+              }
+            }
+          },
+          tooltip: {
+            callbacks: {
+              label: (item) => {
+                const ds = item.dataset;
+                if (ds._file) {
+                  const r = ds._file.rows[item.dataIndex];
+                  if (!r) return ds.label;
+                  return ds.label + ': ' +
+                    r.tbs.toFixed(2) + '\u00b0C TBS \u00b7 ' +
+                    (r.w * 1000).toFixed(2) + ' g/kg \u00b7 ' +
+                    (r.relHum * 100).toFixed(1) + '% RH \u00b7 ' +
+                    r.h.toFixed(1) + ' kJ/kg' +
+                    (r.hora ? ' \u00b7 ' + r.hora : '');
+                }
+                const p = item.parsed;
+                return ds.label + ': ' + p.x.toFixed(1) + '\u00b0C \u00b7 ' +
+                  (p.y * 1000).toFixed(2) + ' g/kg';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            type: 'linear',
+            min: xMin,
+            max: xMax,
+            title: { display: true, text: 'Temperatura de bulbo seco (\u00b0C)' },
+            ticks: { callback: v => v + '\u00b0' }
+          },
+          y: {
+            type: 'linear',
+            min: 0,
+            max: yMax,
+            title: { display: true, text: 'Humedad absoluta W (kg/kg)' },
+            ticks: { callback: v => (v * 1000).toFixed(0) + ' g/kg' }
+          }
+        }
+      }
+    };
+
+    if (chart) chart.destroy();
+    chart = new Chart(ctx, config);
+    resetZoomBtn.disabled = true;
+  }
+
+  // Carga inicial
+  render();
+})();
