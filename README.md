@@ -1,2 +1,2 @@
-# cartaPsicrometrica
+# Carta Psicrometrica
 Carta psicrometrica
