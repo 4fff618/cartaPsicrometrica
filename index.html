@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Carta Psicrométrica</title>
+  <title>Carta Psicrométrica — Mediciones</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
@@ -99,13 +99,81 @@
     .zonas-list .zswatch { width: 18px; height: 12px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.2); flex-shrink: 0; }
     .zonas-list .zname { flex: 1; }
 
+    .content-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .tabs {
+      display: flex;
+      background: #fff;
+      border-bottom: 1px solid #dde3ea;
+      padding: 0 16px;
+      flex-shrink: 0;
+    }
+
+    .tab {
+      background: none;
+      border: none;
+      padding: 12px 20px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: #5b6675;
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+      transition: all 0.15s;
+    }
+
+    .tab:hover {
+      color: #0f2a43;
+      background: rgba(0,0,0,0.03);
+    }
+
+    .tab.active {
+      color: #0f6ecd;
+      border-bottom-color: #0f6ecd;
+    }
+
+    .wbgt-controls {
+      padding: 12px 16px;
+      background: #fff;
+      border-bottom: 1px solid #dde3ea;
+      flex-shrink: 0;
+    }
+
+    .wbgt-controls select {
+      padding: 8px 12px;
+      border: 1px solid #dde3ea;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      min-width: 250px;
+      background: #fff;
+      cursor: pointer;
+    }
+
     .chart-section { flex: 1; position: relative; min-width: 0; }
     .chart-wrapper { position: absolute; inset: 16px; }
+
+    .wbgt-container {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .wbgt-chart-area {
+      flex: 1;
+      position: relative;
+      min-width: 0;
+    }
+    .wbgt-chart-area .chart-wrapper { position: absolute; inset: 16px; }
   </style>
 </head>
 <body>
   <header>
-    <h1>Carta Psicrométrica</h1>
+    <h1>Carta Psicrométrica — Mediciones</h1>
     <span class="sub">Presión atmosférica fija: 1100 hPa · Unidades SI</span>
   </header>
 
@@ -123,7 +191,7 @@
         <div class="givoni-toggle">
           <label>
             <input type="checkbox" id="givoniToggle" checked>
-            Mostrar zonas bioclimáticas
+            Mostrar zonas bioclimáticas de Givoni
           </label>
         </div>
         <div class="zonas-legend">
@@ -156,11 +224,31 @@
       </p>
     </aside>
 
-    <section class="chart-section">
-      <div class="chart-wrapper">
-        <canvas id="chart"></canvas>
+    <div class="content-area">
+      <div class="tabs">
+        <button class="tab active" data-tab="psicrometrica">Carta Psicrométrica</button>
+        <button class="tab" data-tab="wbgt">WBGT</button>
       </div>
-    </section>
+
+      <section class="chart-section" id="psicrometricaSection">
+        <div class="chart-wrapper">
+          <canvas id="chart"></canvas>
+        </div>
+      </section>
+
+      <section id="wbgtSection" style="display:none" class="wbgt-container">
+        <div class="wbgt-controls">
+          <select id="wbgtFileSelect">
+            <option value="">Seleccionar archivo...</option>
+          </select>
+        </div>
+        <div class="wbgt-chart-area">
+          <div class="chart-wrapper">
+            <canvas id="wbgtChart"></canvas>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script src="psychrolib.js"></script>

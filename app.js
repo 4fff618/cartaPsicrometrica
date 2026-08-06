@@ -304,7 +304,10 @@
 
   let state = { files: [] };
   let chart = null;
+  let wbgtChart = null;
   let colorIndex = 0;
+  let activeTab = 'psicrometrica';
+  let selectedWbgtFile = null;
 
   // ---------- DOM ----------
   const fileInput = document.getElementById('fileInput');
@@ -315,6 +318,10 @@
   const givoniToggle = document.getElementById('givoniToggle');
   const fileList = document.getElementById('fileList');
   const ctx = document.getElementById('chart').getContext('2d');
+  const wbgtFileSelect = document.getElementById('wbgtFileSelect');
+  const psicrometricaSection = document.getElementById('psicrometricaSection');
+  const wbgtSection = document.getElementById('wbgtSection');
+  const tabButtons = document.querySelectorAll('.tab');
 
   givoniToggle.addEventListener('change', () => {
     mostrarGivoni = givoniToggle.checked;
@@ -358,6 +365,8 @@
       if (!validos.length) { alert('Ningún archivo de docs/ se pudo parsear.'); return; }
       state.files = state.files.concat(validos);
       render();
+      updateWbgtSelector();
+      renderWbgtChart();
     } catch (err) {
       alert(err.message);
     }
@@ -365,7 +374,31 @@
   clearBtn.addEventListener('click', () => {
     if (!confirm('¿Borrar todas las mediciones y empezar de cero?')) return;
     state.files = [];
+    selectedWbgtFile = null;
     render();
+    renderWbgtChart();
+  });
+
+  // ---------- Tabs ----------
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      if (tab === activeTab) return;
+      activeTab = tab;
+      tabButtons.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      psicrometricaSection.style.display = tab === 'psicrometrica' ? '' : 'none';
+      wbgtSection.style.display = tab === 'wbgt' ? '' : 'none';
+      // Small timeout to ensure the section is laid out before rendering
+      setTimeout(() => {
+        if (tab === 'psicrometrica') {
+          render();
+          if (chart) chart.resize();
+        } else if (tab === 'wbgt') {
+          renderWbgtChart();
+          if (wbgtChart) wbgtChart.resize();
+        }
+      }, 10);
+    });
   });
 
   fileInput.addEventListener('change', () => {
@@ -374,16 +407,26 @@
     files.forEach(readFile);
   });
 
-  // Arrastrar y soltar archivos sobre la zona del gráfico
-  const dropZone = document.querySelector('.chart-section');
-  ['dragover', 'dragenter'].forEach(ev =>
-    dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.style.background = '#e6f2ff'; })
-  );
-  ['dragleave', 'drop'].forEach(ev =>
-    dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.style.background = ''; })
-  );
-  dropZone.addEventListener('drop', e => {
-    if (e.dataTransfer.files) Array.from(e.dataTransfer.files).forEach(readFile);
+  // WBGT file selector
+  wbgtFileSelect.addEventListener('change', () => {
+    const val = wbgtFileSelect.value;
+    selectedWbgtFile = val ? state.files.find(f => f.id.toString() === val) || null : null;
+    renderSidebar();
+    renderWbgtChart();
+  });
+
+  // Arrastrar y soltar archivos sobre las zonas de gráfico
+  const dropZones = document.querySelectorAll('.chart-section, .wbgt-container');
+  dropZones.forEach(dropZone => {
+    ['dragover', 'dragenter'].forEach(ev =>
+      dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.style.background = '#e6f2ff'; })
+    );
+    ['dragleave', 'drop'].forEach(ev =>
+      dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.style.background = ''; })
+    );
+    dropZone.addEventListener('drop', e => {
+      if (e.dataTransfer.files) Array.from(e.dataTransfer.files).forEach(readFile);
+    });
   });
 
   // ---------- Lectura y parseo ----------
@@ -394,6 +437,7 @@
         const rows = parseTxt(reader.result);
         state.files.push({ id: Date.now() + Math.random(), name: file.name, rows });
         render();
+        renderWbgtChart();
       } catch (err) {
         alert('Error al leer "' + file.name + '":\n' + err.message);
       }
@@ -410,7 +454,9 @@
     const idx = {
       tbs: headers.findIndex(h => h.includes('tbs')),
       hr: headers.findIndex(h => h.includes('hr%') || h.includes('hr')),
-      hora: headers.findIndex(h => h.includes('hora') || h.includes('time'))
+      hora: headers.findIndex(h => h.includes('hora') || h.includes('time')),
+      wbgtI: headers.findIndex(h => h.includes('wbgt') && h.includes('i')),
+      wbgtE: headers.findIndex(h => h.includes('wbgt') && h.includes('e'))
     };
     if (idx.tbs < 0) throw new Error('columna TBS no encontrada.');
     if (idx.hr < 0) throw new Error('columna HR% no encontrada.');
@@ -421,13 +467,15 @@
       const tbs = parseFloat(parts[idx.tbs]);
       const relHum = parseFloat(parts[idx.hr]) / 100;
       const hora = idx.hora >= 0 ? parts[idx.hora] : '';
+      const wbgtI = idx.wbgtI >= 0 ? parseFloat(parts[idx.wbgtI]) : NaN;
+      const wbgtE = idx.wbgtE >= 0 ? parseFloat(parts[idx.wbgtE]) : NaN;
       if (isNaN(tbs) || isNaN(relHum)) continue;
       if (relHum < 0 || relHum > 1) continue;
 
       // Se ignora la columna Patm: presión fija P para todos los puntos
       const w = psychrolib.GetHumRatioFromRelHum(tbs, relHum, P);
       const h = psychrolib.GetMoistAirEnthalpy(tbs, w) / 1000; // kJ/kg
-      rows.push({ tbs, relHum, hora, w, h });
+      rows.push({ tbs, relHum, hora, w, h, wbgtI, wbgtE });
     }
     if (!rows.length) throw new Error('no se pudieron parsear datos numéricos.');
 
@@ -458,6 +506,10 @@
       name.className = 'fname';
       name.textContent = f.name;
       name.title = f.name;
+      if (selectedWbgtFile && selectedWbgtFile.id === f.id) {
+        name.style.fontWeight = '700';
+        name.style.color = '#0f6ecd';
+      }
 
       const count = document.createElement('span');
       count.className = 'fcount';
@@ -469,12 +521,221 @@
       del.title = 'Quitar esta medición';
       del.addEventListener('click', () => {
         state.files = state.files.filter(x => x !== f);
+        if (selectedWbgtFile && selectedWbgtFile.id === f.id) selectedWbgtFile = null;
         render();
+        updateWbgtSelector();
+        renderWbgtChart();
       });
 
       row.append(dot, name, count, del);
       fileList.appendChild(row);
     });
+  }
+
+  // ---------- WBGT Chart ----------
+  function updateWbgtSelector() {
+    const prevValue = wbgtFileSelect.value;
+    wbgtFileSelect.innerHTML = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Seleccionar archivo...';
+    wbgtFileSelect.appendChild(placeholder);
+
+    state.files.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = f.id.toString();
+      opt.textContent = f.name;
+      wbgtFileSelect.appendChild(opt);
+    });
+
+    // Restore selection if still valid
+    if (prevValue && state.files.some(f => f.id.toString() === prevValue)) {
+      wbgtFileSelect.value = prevValue;
+    } else if (selectedWbgtFile) {
+      const match = state.files.find(f => f.id === selectedWbgtFile.id);
+      if (match) {
+        wbgtFileSelect.value = match.id.toString();
+      } else {
+        selectedWbgtFile = null;
+      }
+    }
+  }
+
+  function renderWbgtChart() {
+    // Always update the selector
+    updateWbgtSelector();
+
+    if (activeTab !== 'wbgt') return;
+
+    // If no file selected, show empty chart
+    if (!selectedWbgtFile || !selectedWbgtFile.rows.length) {
+      if (wbgtChart) {
+        wbgtChart.destroy();
+        wbgtChart = null;
+      }
+      if (wbgtSection) {
+        // Clear chart area
+        const wrapper = wbgtSection.querySelector('.chart-wrapper');
+        wrapper.innerHTML = '<canvas id="wbgtChart"></canvas>';
+        // Size the canvas to fill the wrapper
+        const canvas = wrapper.querySelector('canvas');
+        const rect = wrapper.getBoundingClientRect();
+        canvas.width = Math.max(rect.width, 100);
+        canvas.height = Math.max(rect.height, 100);
+        // Draw "no data" message
+        const cctx = canvas.getContext('2d');
+        cctx.clearRect(0, 0, canvas.width, canvas.height);
+        cctx.fillStyle = '#98a2b3';
+        cctx.font = '14px Segoe UI, sans-serif';
+        cctx.textAlign = 'center';
+        cctx.fillText('Seleccioná un archivo para graficar WBGT', canvas.width / 2, canvas.height / 2);
+      }
+      return;
+    }
+
+    const fileData = selectedWbgtFile.rows.filter(r => !isNaN(r.wbgtI) || !isNaN(r.wbgtE));
+
+    if (!fileData.length) {
+      if (wbgtChart) {
+        wbgtChart.destroy();
+        wbgtChart = null;
+      }
+      if (wbgtSection) {
+        const wrapper = wbgtSection.querySelector('.chart-wrapper');
+        wrapper.innerHTML = '<canvas id="wbgtChart"></canvas>';
+        const canvas = wrapper.querySelector('canvas');
+        const rect = wrapper.getBoundingClientRect();
+        canvas.width = Math.max(rect.width, 100);
+        canvas.height = Math.max(rect.height, 100);
+        const cctx = canvas.getContext('2d');
+        cctx.clearRect(0, 0, canvas.width, canvas.height);
+        cctx.fillStyle = '#98a2b3';
+        cctx.font = '14px Segoe UI, sans-serif';
+        cctx.textAlign = 'center';
+        cctx.fillText('El archivo seleccionado no contiene datos de WBGT', canvas.width / 2, canvas.height / 2);
+      }
+      return;
+    }
+
+    const labels = fileData.map(r => r.hora);
+    // Aligned arrays: null for missing values so series align with category labels
+    const wbgtIData = fileData.map(r => isNaN(r.wbgtI) ? null : r.wbgtI);
+    const wbgtEData = fileData.map(r => isNaN(r.wbgtE) ? null : r.wbgtE);
+
+    const datasets = [];
+
+    if (wbgtIData.some(v => v !== null)) {
+      datasets.push({
+        label: 'WBGTi (°C)',
+        data: wbgtIData,
+        borderColor: '#e53935',
+        backgroundColor: '#e53935',
+        borderWidth: 2,
+        pointRadius: 3,
+        pointHoverRadius: 5,
+        spanGaps: false,
+        tension: 0.2,
+        order: 0
+      });
+    }
+
+    if (wbgtEData.some(v => v !== null)) {
+      datasets.push({
+        label: 'WBGTe (°C)',
+        data: wbgtEData,
+        borderColor: '#1e88e5',
+        backgroundColor: '#1e88e5',
+        borderWidth: 2,
+        pointRadius: 3,
+        pointHoverRadius: 5,
+        spanGaps: false,
+        tension: 0.2,
+        order: 0
+      });
+    }
+
+    // Get min/max for y-axis
+    let yMin = Infinity, yMax = -Infinity;
+    fileData.forEach(r => {
+      if (!isNaN(r.wbgtI)) { yMin = Math.min(yMin, r.wbgtI); yMax = Math.max(yMax, r.wbgtI); }
+      if (!isNaN(r.wbgtE)) { yMin = Math.min(yMin, r.wbgtE); yMax = Math.max(yMax, r.wbgtE); }
+    });
+    if (yMin === Infinity) { yMin = 0; yMax = 40; }
+    else {
+      const pad = Math.max((yMax - yMin) * 0.15, 1);
+      yMin = Math.floor(yMin - pad);
+      yMax = Math.ceil(yMax + pad);
+    }
+
+    const config = {
+      type: 'line',
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'nearest', intersect: true },
+        plugins: {
+          legend: { display: true, position: 'top' },
+          zoom: {
+            wheel: { enabled: true, speed: 0.1 },
+            pan: {
+              enabled: true,
+              mode: 'xy',
+              modifierKey: 'shift'
+            },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              drag: {
+                enabled: true,
+                backgroundColor: 'rgba(0,0,0,0.15)',
+                threshold: 12
+              },
+              mode: 'xy'
+            }
+          },
+          tooltip: {
+            callbacks: {
+              title: (items) => {
+                if (!items.length) return '';
+                const idx = items[0].dataIndex;
+                return 'Hora: ' + fileData[idx].hora;
+              },
+              label: (item) => {
+                return item.dataset.label + ': ' + item.parsed.y.toFixed(2) + '\u00b0C';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            type: 'category',
+            labels: labels,
+            title: { display: true, text: 'Hora' },
+            ticks: {
+              maxTicksLimit: 12,
+              maxRotation: 45
+            }
+          },
+          y: {
+            type: 'linear',
+            min: yMin,
+            max: yMax,
+            title: { display: true, text: 'Temperatura (\u00b0C)' },
+            ticks: { callback: v => v + '\u00b0C' }
+          }
+        }
+      }
+    };
+
+    // Re-obtain canvas context (in case it was recreated)
+    const canvas = document.getElementById('wbgtChart');
+    if (!canvas) return;
+    const chartCtx = canvas.getContext('2d');
+
+    if (wbgtChart) wbgtChart.destroy();
+    wbgtChart = new Chart(chartCtx, config);
   }
 
   // ---------- Render principal ----------
@@ -600,6 +861,7 @@
       });
     });
 
+    if (activeTab !== 'psicrometrica') return; // No rebuild hidden chart
     buildChart(datasets, xMin, xMax, yMax);
   }
 
@@ -706,4 +968,5 @@
 
   // Carga inicial
   render();
+  renderWbgtChart();
 })();
