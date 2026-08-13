@@ -305,6 +305,8 @@
   let state = { files: [] };
   let chart = null;
   let wbgtChart = null;
+  let reportPsychroChart = null;
+  let reportWbgtChart = null;
   let colorIndex = 0;
   let activeTab = 'psicrometrica';
   let selectedWbgtFile = null;
@@ -321,6 +323,10 @@
   const wbgtFileSelect = document.getElementById('wbgtFileSelect');
   const psicrometricaSection = document.getElementById('psicrometricaSection');
   const wbgtSection = document.getElementById('wbgtSection');
+  const informeSection = document.getElementById('informeSection');
+  const generateReportBtn = document.getElementById('generateReportBtn');
+  const reportPlaceholder = document.getElementById('reportPlaceholder');
+  const reportContent = document.getElementById('reportContent');
   const tabButtons = document.querySelectorAll('.tab');
 
   givoniToggle.addEventListener('change', () => {
@@ -364,6 +370,7 @@
       const validos = nuevos.filter(Boolean);
       if (!validos.length) { alert('Ningún archivo de docs/ se pudo parsear.'); return; }
       state.files = state.files.concat(validos);
+      clearReport();
       render();
       updateWbgtSelector();
       renderWbgtChart();
@@ -375,6 +382,7 @@
     if (!confirm('¿Borrar todas las mediciones y empezar de cero?')) return;
     state.files = [];
     selectedWbgtFile = null;
+    clearReport();
     render();
     renderWbgtChart();
   });
@@ -388,6 +396,7 @@
       tabButtons.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
       psicrometricaSection.style.display = tab === 'psicrometrica' ? '' : 'none';
       wbgtSection.style.display = tab === 'wbgt' ? '' : 'none';
+      informeSection.style.display = tab === 'informe' ? '' : 'none';
       // Small timeout to ensure the section is laid out before rendering
       setTimeout(() => {
         if (tab === 'psicrometrica') {
@@ -396,6 +405,9 @@
         } else if (tab === 'wbgt') {
           renderWbgtChart();
           if (wbgtChart) wbgtChart.resize();
+        } else if (tab === 'informe') {
+          if (reportPsychroChart) reportPsychroChart.resize();
+          if (reportWbgtChart) reportWbgtChart.resize();
         }
       }, 10);
     });
@@ -414,6 +426,8 @@
     renderSidebar();
     renderWbgtChart();
   });
+
+  generateReportBtn.addEventListener('click', generateReport);
 
   // Arrastrar y soltar archivos sobre las zonas de gráfico
   const dropZones = document.querySelectorAll('.chart-section, .wbgt-container');
@@ -436,6 +450,7 @@
       try {
         const rows = parseTxt(reader.result);
         state.files.push({ id: Date.now() + Math.random(), name: file.name, rows });
+        clearReport();
         render();
         renderWbgtChart();
       } catch (err) {
@@ -522,6 +537,7 @@
       del.addEventListener('click', () => {
         state.files = state.files.filter(x => x !== f);
         if (selectedWbgtFile && selectedWbgtFile.id === f.id) selectedWbgtFile = null;
+        clearReport();
         render();
         updateWbgtSelector();
         renderWbgtChart();
@@ -966,7 +982,157 @@
     resetZoomBtn.disabled = true;
   }
 
+  // ---------- Informe ----------
+  // La prioridad sigue el orden operativo del documento de estrategias para que
+  // cada medición se asigne a una única zona, aun cuando los polígonos se solapen.
+  const REPORT_ZONES = [
+    { id: 'confort', nombre: 'Confort', zona: 'confort', interpretacion: 'El punto se encuentra dentro de un rango aceptable de temperatura y humedad.', accion: 'Mantener modo libre, monitorear las condiciones y evitar sistemas activos innecesarios.' },
+    { id: 'aireAcondicionado', nombre: 'Refrigeración convencional', zona: 'refrigeracion', interpretacion: 'Las condiciones son demasiado cálidas o húmedas para resolver el confort únicamente con estrategias pasivas.', accion: 'Reducir primero las ganancias solares, infiltraciones y cargas internas; considerar refrigeración eficiente con control de humedad.' },
+    { id: 'calefaccionArtificial', nombre: 'Calefacción convencional', zona: 'calefaccion', interpretacion: 'Las condiciones son demasiado frías para que las estrategias pasivas garanticen confort.', accion: 'Mejorar envolvente, hermeticidad y aislamiento antes de dimensionar calefacción eficiente y zonificada.' },
+    { id: 'evaporacion', nombre: 'Enfriamiento evaporativo', zona: 'evaporacion', interpretacion: 'Condiciones cálidas y secas donde la diferencia entre temperatura de bulbo seco y temperatura de bulbo húmedo permite enfriar por evaporación.', accion: 'Verificar la viabilidad por bulbo húmedo; evaluar enfriamiento evaporativo y mantener el sistema de agua.' },
+    { id: 'ventilacion', nombre: 'Ventilación natural', zona: 'ventilacion', interpretacion: 'Las condiciones son cálidas pero potencialmente aceptables si se aumenta la velocidad del aire o se renueva el aire interior.', accion: 'Favorecer ventilación cruzada o por efecto chimenea; considerar ventiladores de techo y ventilación nocturna.' },
+    { id: 'enfriamientoAltaInercia', nombre: 'Masa térmica / inercia térmica', zona: 'inercia', interpretacion: 'La masa térmica puede ayudar a estabilizar temperaturas interiores, almacenando calor durante el día y liberándolo de noche, o almacenando fresco nocturno para el día.', accion: 'Analizar el ciclo diario e incorporar masa térmica combinada con ventilación nocturna cuando sea favorable.' },
+    { id: 'solarAltaInercia', nombre: 'Calefacción solar — alta inercia térmica', zona: 'inercia', interpretacion: 'La masa térmica puede ayudar a estabilizar temperaturas interiores, almacenando calor durante el día y liberándolo de noche, o almacenando fresco nocturno para el día.', accion: 'Analizar el ciclo diario e incorporar masa térmica combinada con ganancia solar o ventilación nocturna cuando sea favorable.' },
+    { id: 'solarPasiva', nombre: 'Calefacción pasiva / ganancia solar', zona: 'solar', interpretacion: 'Las condiciones son frías, pero existe potencial para alcanzar el confort mediante ganancias solares, ganancias internas o mejoras en la envolvente.', accion: 'Optimizar captación solar, protecciones nocturnas, aislamiento y ganancias internas.' },
+    { id: 'humidificacion', nombre: 'Humidificación', zona: 'humidificacion', interpretacion: 'El aire está demasiado seco, lo que puede producir disconfort respiratorio, sequedad de piel, electricidad estática o sensación térmica inadecuada.', accion: 'Controlar la baja humedad; ajustar infiltraciones o ventilación y aplicar humidificación controlada sin riesgo de condensación.' }
+  ];
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[c]);
+  }
+
+  function isInsidePolygon(point, polygon) {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const a = polygon[i], b = polygon[j];
+      const intersects = ((a.y > point.y) !== (b.y > point.y)) &&
+        (point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x);
+      if (intersects) inside = !inside;
+    }
+    return inside;
+  }
+
+  function classifyReportPoint(row) {
+    const point = { x: row.tbs, y: row.w };
+    for (const definition of REPORT_ZONES) {
+      const polygon = ZONAS_GIVONI.find(z => z.id === definition.id);
+      if (polygon && isInsidePolygon(point, polygon.puntos)) return definition.id;
+    }
+    return 'fuera';
+  }
+
+  function importanceLevel(percent) {
+    if (percent === 0) return 'Sin presencia';
+    if (percent < 5) return 'Anecdótico';
+    if (percent < 15) return 'Secundario';
+    if (percent < 30) return 'Prioritario';
+    if (percent < 50) return 'Dominante';
+    return 'Mayoritario';
+  }
+
+  function recommendationFor(definition, percent) {
+    if (percent < 5) return 'Presencia puntual: no justifica una estrategia principal. ' + definition.accion;
+    if (percent <= 30) return 'Presencia recurrente: conviene incorporar medidas de bajo costo y control. ' + definition.accion;
+    return 'Estrategia principal por su alta presencia temporal. ' + definition.accion;
+  }
+
+  function clearReport() {
+    if (reportPsychroChart) { reportPsychroChart.destroy(); reportPsychroChart = null; }
+    if (reportWbgtChart) { reportWbgtChart.destroy(); reportWbgtChart = null; }
+    reportContent.hidden = true;
+    reportContent.innerHTML = '';
+    reportPlaceholder.hidden = false;
+    generateReportBtn.disabled = !state.files.some(f => f.rows.length);
+  }
+
+  function getCurrentPsychroImage() {
+    // Se utiliza la misma construcción de carta, polígonos y series que la pestaña principal.
+    const previousTab = activeTab;
+    const previousPsychroDisplay = psicrometricaSection.style.display;
+    const previousReportDisplay = informeSection.style.display;
+    psicrometricaSection.style.display = '';
+    informeSection.style.display = 'none';
+    activeTab = 'psicrometrica';
+    render();
+    if (chart) chart.resize();
+    const image = chart ? chart.toBase64Image() : '';
+    activeTab = previousTab;
+    psicrometricaSection.style.display = previousPsychroDisplay;
+    informeSection.style.display = previousReportDisplay;
+    return image;
+  }
+
+  function buildReportWbgtChart() {
+    const canvas = document.getElementById('reportWbgtChart');
+    if (!canvas) return;
+    const datasets = [];
+    let hasValues = false;
+    state.files.forEach(file => {
+      const rows = file.rows.filter(r => !isNaN(r.wbgtI) || !isNaN(r.wbgtE));
+      if (!rows.length) return;
+      const labels = rows.map(r => (file.name + ' · ' + (r.hora || 'sin hora')));
+      const interior = rows.map(r => isNaN(r.wbgtI) ? null : { x: file.name + ' · ' + (r.hora || 'sin hora'), y: r.wbgtI });
+      const exterior = rows.map(r => isNaN(r.wbgtE) ? null : { x: file.name + ' · ' + (r.hora || 'sin hora'), y: r.wbgtE });
+      if (interior.some(Boolean)) { datasets.push({ label: file.name + ' — WBGTi', data: interior, borderColor: file.color, backgroundColor: file.color, borderWidth: 2, pointRadius: 2, tension: .2, spanGaps: false }); hasValues = true; }
+      if (exterior.some(Boolean)) { datasets.push({ label: file.name + ' — WBGTe', data: exterior, borderColor: file.color, backgroundColor: file.color, borderDash: [5, 3], borderWidth: 2, pointRadius: 2, tension: .2, spanGaps: false }); hasValues = true; }
+    });
+    if (!hasValues) {
+      const parent = canvas.parentElement;
+      parent.innerHTML = '<p class="report-meta">No hay índices WBGT disponibles en las mediciones cargadas.</p>';
+      return;
+    }
+    reportWbgtChart = new Chart(canvas.getContext('2d'), {
+      type: 'line', data: { datasets }, options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: true, position: 'top', labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: item => item.dataset.label + ': ' + item.parsed.y.toFixed(2) + ' °C' } } },
+        scales: { x: { type: 'category', title: { display: true, text: 'Archivo · hora' }, ticks: { maxTicksLimit: 10, maxRotation: 45 } }, y: { title: { display: true, text: 'WBGT (°C)' }, ticks: { callback: value => value + '°C' } } }
+      }
+    });
+  }
+
+  function generateReport() {
+    const rows = state.files.flatMap(file => file.rows.map(row => ({ file, row })));
+    if (!rows.length) { alert('Cargá al menos una medición antes de generar el informe.'); return; }
+    const definitions = REPORT_ZONES.map(d => ({ ...d, count: 0 }));
+    const byId = Object.fromEntries(definitions.map(d => [d.id, d]));
+    let outside = 0;
+    rows.forEach(({ row }) => {
+      const id = classifyReportPoint(row);
+      if (id === 'fuera') outside++;
+      else byId[id].count++;
+    });
+    const total = rows.length;
+    const tableRows = definitions.map(d => {
+      const percent = d.count * 100 / total;
+      return '<tr><td>' + escapeHtml(d.nombre) + '</td><td>' + d.count + '</td><td>' + (d.count / 12).toFixed(1) + '</td><td>' + percent.toFixed(1) + '%</td><td>' + importanceLevel(percent) + '</td></tr>';
+    }).join('') + '<tr><td>Fuera de las zonas definidas</td><td>' + outside + '</td><td>' + (outside / 12).toFixed(1) + '</td><td>' + (outside * 100 / total).toFixed(1) + '%</td><td>' + importanceLevel(outside * 100 / total) + '</td></tr>';
+    const interpretationCards = definitions.filter(d => d.count > 0).map(d => {
+      const percent = d.count * 100 / total;
+      return '<section class="report-interpretation"><h4>' + escapeHtml(d.nombre) + '</h4><span class="report-meta">' + d.count + ' punto(s) · ' + (d.count / 12).toFixed(1) + ' h · ' + percent.toFixed(1) + '% · ' + importanceLevel(percent) + '</span><p><strong>Interpretación:</strong> ' + escapeHtml(d.interpretacion) + '</p></section>';
+    }).join('');
+    const interpretationsSection = interpretationCards ? '<h3>Interpretación por zona</h3><div class="report-interpretations">' + interpretationCards + '</div>' : '';
+    const sorted = definitions.filter(d => d.count).sort((a, b) => b.count - a.count);
+    const comfort = byId.confort.count * 100 / total;
+    const conventional = (byId.aireAcondicionado.count + byId.calefaccionArtificial.count) * 100 / total;
+    const recommendations = [];
+    if (comfort >= 80) recommendations.push('El ' + comfort.toFixed(1) + '% de los puntos está en confort: el funcionamiento puede ser predominantemente pasivo; mantener monitoreo y no sobredimensionar sistemas activos.');
+    else if (comfort >= 60) recommendations.push('El confort alcanza ' + comfort.toFixed(1) + '%: el desempeño es bueno, con períodos de disconfort. Mejorar las estrategias asociadas a las zonas más frecuentes.');
+    else if (comfort >= 40) recommendations.push('El confort alcanza ' + comfort.toFixed(1) + '%: el desempeño es mixto y conviene evaluar un apoyo híbrido según las zonas dominantes.');
+    else recommendations.push('El confort alcanza ' + comfort.toFixed(1) + '%: el confort pasivo es bajo; se requiere aplicar las estrategias correctivas dominantes y evaluar acondicionamiento activo eficiente.');
+    if (conventional > 20) recommendations.push('Las zonas convencionales suman ' + conventional.toFixed(1) + '%: el documento indica probable necesidad de acondicionamiento activo, reduciendo demanda antes de dimensionar equipos.');
+    sorted.slice(0, 4).forEach(d => recommendations.push('<strong>' + escapeHtml(d.nombre) + ' (' + (d.count * 100 / total).toFixed(1) + '%):</strong> ' + escapeHtml(recommendationFor(d, d.count * 100 / total))));
+    if (outside) recommendations.push(outside + ' punto(s) (' + (outside * 100 / total).toFixed(1) + '%) quedan fuera de los polígonos definidos; requieren revisión específica y no se asignan a una estrategia no definida.');
+
+    const psychroImage = getCurrentPsychroImage();
+    reportContent.innerHTML = '<article class="report-document"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2>Informe de condiciones psicrométricas</h2><button id="regenerateReportBtn" type="button">Generar informe nuevamente</button></div><p class="report-meta">Generado el ' + new Date().toLocaleString('es-AR') + ' · ' + state.files.length + ' archivo(s) · ' + total + ' punto(s). Las horas equivalentes se calculan a razón de 5 minutos por punto, según la guía de estrategias.</p><div class="report-grid"><div class="report-chart"><h3>Carta psicrométrica y mediciones actuales</h3><img alt="Carta psicrométrica con mediciones" src="' + psychroImage + '" style="width:100%;height:calc(100% - 28px);object-fit:contain"></div><div class="report-chart"><h3>Índices WBGT a lo largo del tiempo</h3><canvas id="reportWbgtChart"></canvas></div></div><h3>Distribución de los puntos</h3><div class="report-table-wrap"><table class="report-table"><thead><tr><th>Zona</th><th>Puntos</th><th>Horas equivalentes</th><th>Porcentaje</th><th>Nivel</th></tr></thead><tbody>' + tableRows + '</tbody></table></div>' + interpretationsSection + '<h3>Situación medida</h3><p>Se clasificaron ' + total + ' puntos válidos con los polígonos activos de la carta y la prioridad operativa del documento: confort, refrigeración convencional, calefacción convencional, enfriamiento evaporativo, ventilación, masa térmica, ganancia solar y humidificación. ' + (sorted.length ? 'La mayor presencia corresponde a <strong>' + escapeHtml(sorted[0].nombre) + '</strong> (' + (sorted[0].count * 100 / total).toFixed(1) + '%).' : 'No se encontraron puntos dentro de zonas definidas.') + '</p><h3>Conclusiones y recomendaciones</h3><ul class="report-recommendations">' + recommendations.map(r => '<li>' + r + '</li>').join('') + '</ul></article>';
+    reportPlaceholder.hidden = true;
+    reportContent.hidden = false;
+    document.getElementById('regenerateReportBtn').addEventListener('click', generateReport);
+    buildReportWbgtChart();
+  }
+
   // Carga inicial
   render();
   renderWbgtChart();
+  clearReport();
 })();
