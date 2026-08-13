@@ -1129,6 +1129,68 @@
     });
   }
 
+  function exportReportPdf() {
+    const report = reportContent.querySelector('.report-document');
+    if (!report) return;
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert('No se pudo abrir la vista de exportación. Permití las ventanas emergentes e intentá nuevamente.');
+      return;
+    }
+
+    const printableReport = report.cloneNode(true);
+    printableReport.querySelector('#regenerateReportBtn')?.remove();
+    printableReport.querySelector('.report-actions')?.remove();
+
+    const originalCanvases = report.querySelectorAll('canvas');
+    const printableCanvases = printableReport.querySelectorAll('canvas');
+    printableCanvases.forEach((canvas, index) => {
+      const source = originalCanvases[index];
+      if (!source) return;
+      const image = document.createElement('img');
+      image.className = 'report-print-chart';
+      image.alt = canvas.previousElementSibling?.textContent || 'Gráfico del informe';
+      image.src = source.toDataURL('image/png');
+      canvas.replaceWith(image);
+    });
+
+    const printStyles = `
+      @page { size: A4; margin: 14mm; }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: #253244; font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; }
+      .report-document { max-width: none; }
+      .report-document h2 { margin: 0 0 6px; color: #0f2a43; font-size: 19pt; }
+      .report-document h3 { margin: 22px 0 8px; color: #0f2a43; font-size: 13pt; break-after: avoid-page; }
+      .report-document h4 { color: #0f2a43; }
+      .report-meta, .report-document p { line-height: 1.5; }
+      .report-meta { color: #5b6675; font-size: 8.5pt; }
+      .report-grid { display: block; margin-top: 14px; }
+      .report-chart { height: auto; margin: 0 0 14px; padding: 10px; border: 1px solid #dde3ea; border-radius: 6px; break-inside: avoid; }
+      .report-chart h3 { margin: 0 0 8px; font-size: 10pt; }
+      .report-chart img, .report-print-chart { display: block; width: 100%; height: auto; max-height: 165mm; object-fit: contain; }
+      .report-table-wrap { overflow: visible; border: 1px solid #dde3ea; border-radius: 6px; }
+      .report-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+      .report-table th, .report-table td { padding: 7px 8px; border-bottom: 1px solid #edf0f4; text-align: left; vertical-align: top; }
+      .report-table th { background: #f4f7fa; color: #3d4656; }
+      .report-table thead { display: table-header-group; }
+      .report-table tr { break-inside: avoid; }
+      .report-interpretations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .report-interpretation { padding: 10px; border: 1px solid #dde3ea; border-left: 4px solid #0f6ecd; border-radius: 6px; break-inside: avoid; }
+      .report-interpretation h4 { margin: 0 0 5px; font-size: 10pt; }
+      .report-interpretation p { margin: 0; font-size: 8.5pt; }
+      .report-recommendations { padding-left: 18px; line-height: 1.5; }
+      .report-recommendations li { margin: 6px 0; }
+    `;
+
+    printWindow.onload = () => {
+      printWindow.focus();
+      printWindow.print();
+    };
+    printWindow.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Informe de condiciones psicrométricas</title><style>' + printStyles + '</style></head><body>' + printableReport.outerHTML + '</body></html>');
+    printWindow.document.close();
+  }
+
   function generateReport() {
     const rows = state.files.flatMap(file => file.rows.map(row => ({ file, row })));
     if (!rows.length) { alert('Cargá al menos una medición antes de generar el informe.'); return; }
@@ -1163,10 +1225,11 @@
     if (outside) recommendations.push(outside + ' punto(s) (' + (outside * 100 / total).toFixed(1) + '%) quedan fuera de los polígonos definidos; requieren revisión específica y no se asignan a una estrategia no definida.');
 
     const psychroImage = getCurrentPsychroImage();
-    reportContent.innerHTML = '<article class="report-document"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2>Informe de condiciones psicrométricas</h2><button id="regenerateReportBtn" type="button">Generar informe nuevamente</button></div><p class="report-meta">Generado el ' + new Date().toLocaleString('es-AR') + ' · ' + state.files.length + ' archivo(s) · ' + total + ' punto(s). Las horas equivalentes se calculan a razón de 5 minutos por punto, según la guía de estrategias.</p><div class="report-grid"><div class="report-chart"><h3>Carta psicrométrica y mediciones actuales</h3><img alt="Carta psicrométrica con mediciones" src="' + psychroImage + '" style="width:100%;height:calc(100% - 28px);object-fit:contain"></div><div class="report-chart"><h3>Índices WBGT a lo largo del tiempo</h3><canvas id="reportWbgtChart"></canvas></div></div><h3>Distribución de los puntos</h3><div class="report-table-wrap"><table class="report-table"><thead><tr><th>Zona</th><th>Puntos</th><th>Horas equivalentes</th><th>Porcentaje</th><th>Nivel</th></tr></thead><tbody>' + tableRows + '</tbody></table></div>' + interpretationsSection + '<h3>Situación medida</h3><p>Se clasificaron ' + total + ' puntos válidos con los polígonos activos de la carta y la prioridad operativa del documento: confort, refrigeración convencional, calefacción convencional, enfriamiento evaporativo, ventilación, masa térmica, ganancia solar y humidificación. ' + (sorted.length ? 'La mayor presencia corresponde a <strong>' + escapeHtml(sorted[0].nombre) + '</strong> (' + (sorted[0].count * 100 / total).toFixed(1) + '%).' : 'No se encontraron puntos dentro de zonas definidas.') + '</p><h3>Conclusiones y recomendaciones</h3><ul class="report-recommendations">' + recommendations.map(r => '<li>' + r + '</li>').join('') + '</ul></article>';
+    reportContent.innerHTML = '<article class="report-document"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h2>Informe de condiciones psicrométricas</h2><button id="regenerateReportBtn" type="button">Generar informe nuevamente</button></div><p class="report-meta">Generado el ' + new Date().toLocaleString('es-AR') + ' · ' + state.files.length + ' archivo(s) · ' + total + ' punto(s). Las horas equivalentes se calculan a razón de 5 minutos por punto, según la guía de estrategias.</p><div class="report-grid"><div class="report-chart"><h3>Carta psicrométrica y mediciones actuales</h3><img alt="Carta psicrométrica con mediciones" src="' + psychroImage + '" style="width:100%;height:calc(100% - 28px);object-fit:contain"></div><div class="report-chart"><h3>Índices WBGT a lo largo del tiempo</h3><canvas id="reportWbgtChart"></canvas></div></div><h3>Distribución de los puntos</h3><div class="report-table-wrap"><table class="report-table"><thead><tr><th>Zona</th><th>Puntos</th><th>Horas equivalentes</th><th>Porcentaje</th><th>Nivel</th></tr></thead><tbody>' + tableRows + '</tbody></table></div>' + interpretationsSection + '<h3>Situación medida</h3><p>Se clasificaron ' + total + ' puntos válidos con los polígonos activos de la carta y la prioridad operativa del documento: confort, refrigeración convencional, calefacción convencional, enfriamiento evaporativo, ventilación, masa térmica, ganancia solar y humidificación. ' + (sorted.length ? 'La mayor presencia corresponde a <strong>' + escapeHtml(sorted[0].nombre) + '</strong> (' + (sorted[0].count * 100 / total).toFixed(1) + '%).' : 'No se encontraron puntos dentro de zonas definidas.') + '</p><h3>Conclusiones y recomendaciones</h3><ul class="report-recommendations">' + recommendations.map(r => '<li>' + r + '</li>').join('') + '</ul><div class="report-actions"><button id="exportReportPdfBtn" class="report-export-btn" type="button">Exportar informe</button></div></article>';
     reportPlaceholder.hidden = true;
     reportContent.hidden = false;
     document.getElementById('regenerateReportBtn').addEventListener('click', generateReport);
+    document.getElementById('exportReportPdfBtn').addEventListener('click', exportReportPdf);
     buildReportWbgtChart();
   }
 
