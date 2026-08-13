@@ -169,6 +169,33 @@
       min-width: 0;
     }
     .wbgt-chart-area .chart-wrapper { position: absolute; inset: 16px; }
+    .report-container { flex: 1; overflow-y: auto; padding: 24px; }
+    .report-empty { max-width: 680px; margin: 48px auto; text-align: center; color: #5b6675; }
+    #generateReportBtn { background: #0f6ecd; color: #fff; border: none; padding: 10px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    #generateReportBtn:hover { background: #0b5cb0; }
+    #generateReportBtn:disabled { background: #9bbfe4; cursor: not-allowed; }
+    .report-document { max-width: 1180px; margin: 0 auto; color: #253244; }
+    .report-document h2 { font-size: 1.35rem; margin-bottom: 6px; color: #0f2a43; }
+    .report-document h3 { font-size: 1.05rem; margin: 28px 0 10px; color: #0f2a43; }
+    .report-meta, .report-document p { line-height: 1.55; margin: 8px 0; }
+    .report-meta { color: #5b6675; font-size: .9rem; }
+    .report-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 18px; margin-top: 16px; }
+    .report-chart { height: 390px; position: relative; border: 1px solid #dde3ea; border-radius: 8px; background: #fff; padding: 10px; }
+    .report-chart h3 { margin: 0 0 6px; font-size: .95rem; }
+    .report-chart canvas { height: calc(100% - 28px) !important; width: 100% !important; }
+    .report-table-wrap { overflow-x: auto; border: 1px solid #dde3ea; border-radius: 8px; background: #fff; }
+    .report-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+    .report-table th, .report-table td { padding: 9px 10px; border-bottom: 1px solid #edf0f4; text-align: left; vertical-align: top; }
+    .report-table th { background: #f4f7fa; color: #3d4656; }
+    .report-table tr:last-child td { border-bottom: none; }
+    .report-recommendations { padding-left: 20px; line-height: 1.55; }
+    .report-recommendations li { margin: 8px 0; }
+    .report-interpretations { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .report-interpretation { border: 1px solid #dde3ea; border-left: 4px solid #0f6ecd; border-radius: 8px; background: #fff; padding: 14px; }
+    .report-interpretation h4 { margin: 0 0 6px; color: #0f2a43; font-size: .95rem; }
+    .report-interpretation p { margin: 0; font-size: .9rem; }
+    .report-interpretation .report-meta { display: block; margin-bottom: 8px; }
+    @media (max-width: 880px) { .report-grid { grid-template-columns: 1fr; } .report-chart { height: 330px; } }
   </style>
 </head>
 <body>
@@ -228,6 +255,7 @@
       <div class="tabs">
         <button class="tab active" data-tab="psicrometrica">Carta Psicrométrica</button>
         <button class="tab" data-tab="wbgt">WBGT</button>
+        <button class="tab" data-tab="informe">Informe</button>
       </div>
 
       <section class="chart-section" id="psicrometricaSection">
@@ -247,6 +275,15 @@
             <canvas id="wbgtChart"></canvas>
           </div>
         </div>
+      </section>
+      <section id="informeSection" style="display:none" class="report-container">
+        <div id="reportPlaceholder" class="report-empty">
+          <h2>Informe de mediciones</h2>
+          <p>El informe se crea únicamente cuando se solicita, usando las mediciones cargadas en este momento.</p>
+          <br>
+          <button id="generateReportBtn" type="button">Generar informe</button>
+        </div>
+        <div id="reportContent" hidden></div>
       </section>
     </div>
   </main>
