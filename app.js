@@ -341,8 +341,9 @@
 
   // Restablecer el zoom/paneo al rango original
   resetZoomBtn.addEventListener('click', () => {
-    if (chart && typeof chart.resetZoom === 'function') {
-      chart.resetZoom();
+    const activeChart = activeTab === 'wbgt' ? wbgtChart : chart;
+    if (activeChart && typeof activeChart.resetZoom === 'function') {
+      activeChart.resetZoom();
       resetZoomBtn.disabled = true;
     }
   });
@@ -502,6 +503,19 @@
     return PALETTE[colorIndex++ % PALETTE.length];
   }
 
+  function timeToMinutes(hora, fallbackIndex = 0) {
+    const match = String(hora || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!match) return fallbackIndex * 5;
+    return Number(match[1]) * 60 + Number(match[2]) + Number(match[3] || 0) / 60;
+  }
+
+  function formatMinutesAsTime(value) {
+    const totalSeconds = Math.round(Number(value) * 60);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    return String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0');
+  }
+
   // ---------- Sidebar ----------
   function renderSidebar() {
     if (!state.files.length) {
@@ -633,8 +647,10 @@
       return;
     }
 
-    const labels = fileData.map(r => r.hora);
-    // Aligned arrays: null for missing values so series align with category labels
+    const timeValues = fileData.map((r, index) => timeToMinutes(r.hora, index));
+    const xMin = timeValues[0];
+    const xMax = timeValues[timeValues.length - 1];
+    // Aligned arrays: null for missing values so series align with time labels
     const wbgtIData = fileData.map(r => isNaN(r.wbgtI) ? null : r.wbgtI);
     const wbgtEData = fileData.map(r => isNaN(r.wbgtE) ? null : r.wbgtE);
 
@@ -643,7 +659,7 @@
     if (wbgtIData.some(v => v !== null)) {
       datasets.push({
         label: 'WBGTi (°C)',
-        data: wbgtIData,
+        data: wbgtIData.map((value, index) => value === null ? null : { x: timeValues[index], y: value }),
         borderColor: '#e53935',
         backgroundColor: '#e53935',
         borderWidth: 2,
@@ -658,7 +674,7 @@
     if (wbgtEData.some(v => v !== null)) {
       datasets.push({
         label: 'WBGTe (°C)',
-        data: wbgtEData,
+        data: wbgtEData.map((value, index) => value === null ? null : { x: timeValues[index], y: value }),
         borderColor: '#1e88e5',
         backgroundColor: '#1e88e5',
         borderWidth: 2,
@@ -682,6 +698,12 @@
       yMin = Math.floor(yMin - pad);
       yMax = Math.ceil(yMax + pad);
     }
+    // chartjs-plugin-zoom v2 sólo aplica minRange directamente. Para limitar
+    // el zoom out se fijan los extremos máximos permitidos del eje vertical.
+    const yInitialRange = yMax - yMin;
+    const yZoomOutPadding = Math.max((50 - yInitialRange) / 2, 0);
+    const yZoomOutMin = yMin - yZoomOutPadding;
+    const yZoomOutMax = yMax + yZoomOutPadding;
 
     const config = {
       type: 'line',
@@ -708,7 +730,21 @@
                 backgroundColor: 'rgba(0,0,0,0.15)',
                 threshold: 12
               },
-              mode: 'xy'
+              mode: 'xy',
+              onZoom: () => { resetZoomBtn.disabled = false; },
+              onPan: () => { resetZoomBtn.disabled = false; }
+            },
+            limits: {
+              x: {
+                min: xMin,
+                max: xMax,
+                minRange: 15
+              },
+              y: {
+                min: yZoomOutMin,
+                max: yZoomOutMax,
+                minRange: 10
+              }
             }
           },
           tooltip: {
@@ -719,19 +755,21 @@
                 return 'Hora: ' + fileData[idx].hora;
               },
               label: (item) => {
-                return item.dataset.label + ': ' + item.parsed.y.toFixed(2) + '\u00b0C';
+                return item.dataset.label + ': ' + item.parsed.y.toFixed(1) + '\u00b0C';
               }
             }
           }
         },
         scales: {
           x: {
-            type: 'category',
-            labels: labels,
+            type: 'linear',
+            min: xMin,
+            max: xMax,
             title: { display: true, text: 'Hora' },
             ticks: {
-              maxTicksLimit: 12,
-              maxRotation: 45
+              maxTicksLimit: 48,
+              maxRotation: 45,
+              callback: value => formatMinutesAsTime(value)
             }
           },
           y: {
@@ -739,7 +777,7 @@
             min: yMin,
             max: yMax,
             title: { display: true, text: 'Temperatura (\u00b0C)' },
-            ticks: { callback: v => v + '\u00b0C' }
+            ticks: { callback: v => Number(v).toFixed(1) + '\u00b0C' }
           }
         }
       }
@@ -752,6 +790,7 @@
 
     if (wbgtChart) wbgtChart.destroy();
     wbgtChart = new Chart(chartCtx, config);
+    resetZoomBtn.disabled = true;
   }
 
   // ---------- Render principal ----------
